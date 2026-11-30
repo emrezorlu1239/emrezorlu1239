@@ -68,15 +68,24 @@ def render(calendar, login):
  <text x="951" y="61" text-anchor="end" fill="#90a9bb" font-size="11">contributions</text>
  <path d="M44 83 H956" stroke="#283c51"/>
 ''']
-    months = set()
+    # One label per month, placed at the week it starts in. A label that would
+    # sit too close to the next one (e.g. a partial first month) is dropped.
+    labels, seen = [], set()
     for col,week in enumerate(weeks):
         for day in week['contributionDays']:
             date = dt.date.fromisoformat(day['date'])
-            month = (date.year,date.month)
-            if month not in months:
-                if col < len(weeks)-2:
-                    s.append(f'<text x="{pos(col,0)[0]-6:.2f}" y="101" fill="#92a9bb" font-size="10">{date.strftime("%b")}</text>')
-                months.add(month)
+            if (date.year,date.month) not in seen:
+                seen.add((date.year,date.month))
+                if labels and labels[-1][0] == col:
+                    labels[-1] = (col, date)
+                else:
+                    labels.append((col, date))
+    for i,(col,date) in enumerate(labels):
+        if col >= len(weeks)-2 or (i+1 < len(labels) and labels[i+1][0]-col < 3):
+            continue
+        s.append(f'<text x="{pos(col,0)[0]-6:.2f}" y="101" fill="#92a9bb" font-size="10">{date.strftime("%b")}</text>')
+    for col,week in enumerate(weeks):
+        for day in week['contributionDays']:
             x,y = pos(col,day['weekday']); level=LEVELS[day['contributionLevel']]
             s.append(f'<g><title>{day["date"]}: {day["contributionCount"]} contributions</title>')
             if level:
