@@ -1,6 +1,6 @@
 """Render the wanted poster and captain's log SVGs from live GitHub data.
 
-Edit ALIAS, ABILITIES and VOYAGES below to change what the cards say.
+Edit ALIAS, ABILITIES and BLURBS below to change what the cards say.
 Run with --demo to render locally without a token.
 
 The bounty
@@ -31,18 +31,24 @@ RATE = 1_000  # doubloons per commit, before the star multiplier
 
 # Shown on the poster as "Known abilities" (10 fit nicely).
 ABILITIES = ['Python', 'PyTorch', 'Transformers', 'FastAPI', 'PostgreSQL',
-             'React', 'React Native', 'TypeScript', 'C++', 'C#']
+             'React', 'React Native', 'TypeScript', 'Rust', 'C++']
 
-# Captain's log: (title, description, status, repo name or None).
-# When repo is set, the card shows how much of the bounty that ship earned.
-# status: sailing | charting | refitting | docked
-VOYAGES = [
-    ('flywire-brain-sim', 'Simulating a fruit-fly brain from the FlyWire connectome', 'sailing', 'flywire-brain-sim'),
-    ('mindful-support', 'Local support chatbot: Qwen3.5 + QLoRA + RAG', 'refitting', 'mindful-support'),
-    ('HF Audio Course', 'Hunting the certificate of excellence, Units 4-7', 'sailing', None),
-    ('Mycel', "Self-hosted chat where a friend's PC is the server", 'charting', None),
-    ('Syllable tokenizer', 'A Turkish GPT that reads by syllable, not BPE', 'charting', None),
-]
+# Captain's log: the most recently pushed public repos, refreshed on every run.
+# Status follows the last push: sailing (<= 14 days), charting (<= 45), docked.
+VOYAGE_COUNT = 5
+SKIP_VOYAGES = {LOGIN}  # repos never shown as voyages (the profile repo itself)
+# Short card blurbs; repos not listed here use their GitHub description.
+BLURBS = {
+    'quantum-lab': 'Five live quantum physics experiments in Three.js',
+    'flywire-brain-sim': 'Spiking sim of the whole fruit-fly brain (FlyWire)',
+    'intel-image-scene-classification': 'TinyVGG CNN from scratch for 6 natural scenes',
+    'evolarium': 'Neuroevolution sandbox: bodies and brains that evolve',
+    'mycel': 'Peer-to-peer chat for friend groups, written in Rust',
+    'mindful-support': 'Local support chatbot: Qwen3.5 + QLoRA + RAG',
+    'course-projects': 'Course work and certificates, one folder per course',
+    'ast-animal-sound-classifier': 'Audio Spectrogram Transformer on ESC-50 sounds',
+    'conditional-gan-animal-faces': 'Conditional DCGAN generating animal faces',
+}
 STATUS = {'sailing': ('#57c8ad', 'SAILING'), 'charting': ('#b5a1dc', 'CHARTING'),
           'refitting': ('#f2d28c', 'REFITTING'), 'docked': ('#90a9bb', 'DOCKED')}
 
@@ -82,7 +88,7 @@ def fetch(login):
       contributionsCollection{contributionCalendar{totalContributions}}}}''', {'login': login})
     repos = graphql('''query($login:String!,$id:ID!){user(login:$login){
       repositories(first:100, ownerAffiliations:OWNER, isFork:false, privacy:PUBLIC){
-        totalCount nodes{name stargazerCount primaryLanguage{name color}
+        totalCount nodes{name description pushedAt stargazerCount primaryLanguage{name color}
           defaultBranchRef{target{... on Commit{history(author:{id:$id}){totalCount}}}}}}}}''',
         {'login': login, 'id': user['id']})['repositories']
     ships = []
@@ -91,6 +97,8 @@ def fetch(login):
         commits = ref['target']['history']['totalCount'] if ref and ref.get('target') else 0
         lang = n['primaryLanguage']
         ships.append({'name': n['name'], 'stars': n['stargazerCount'], 'commits': commits,
+                      'description': n.get('description') or '',
+                      'pushed': dt.date.fromisoformat(n['pushedAt'][:10]),
                       'lang': lang['name'] if lang else None,
                       'color': (lang['color'] if lang else None) or '#90a9bb'})
     return {'contributions': user['contributionsCollection']['contributionCalendar']['totalContributions'],
@@ -106,7 +114,9 @@ def demo(avatar_path=None):
     if avatar_path:
         avatar = 'data:image/png;base64,' + base64.b64encode(Path(avatar_path).read_bytes()).decode()
     return {'contributions': 412, 'repos': 38, 'avatar': avatar,
-            'ships': [{'name': n, 'commits': c, 'stars': s, 'lang': l, 'color': col} for n, c, s, l, col in rows]}
+            'ships': [{'name': n, 'commits': c, 'stars': s, 'lang': l, 'color': col, 'description': '',
+                       'pushed': dt.date.today() - dt.timedelta(days=9 * i)}
+                      for i, (n, c, s, l, col) in enumerate(rows)]}
 
 
 def appraise(stats):
@@ -243,7 +253,22 @@ def poster(stats, today):
     return '\n'.join(s)
 
 
+def voyages(stats, today):
+    ships = [x for x in stats['ships'] if x['name'] not in SKIP_VOYAGES and x.get('pushed')]
+    ships.sort(key=lambda x: x['pushed'], reverse=True)
+    out = []
+    for ship in ships[:VOYAGE_COUNT]:
+        age = (dt.date.fromisoformat(today) - ship['pushed']).days
+        status = 'sailing' if age <= 14 else 'charting' if age <= 45 else 'docked'
+        desc = BLURBS.get(ship['name']) or ship['description'] or (ship['lang'] or 'Uncharted') + ' project'
+        if len(desc) > 58:
+            desc = desc[:57].rstrip(' ,.;-') + '…'
+        out.append((ship['name'], desc, status, ship['name']))
+    return out
+
+
 def log(stats, today):
+    VOYAGES = voyages(stats, today)
     W, H = 560, 680
     s = [f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-labelledby="t d">
 <title id="t">Captain's log</title>
